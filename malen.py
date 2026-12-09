@@ -36,8 +36,9 @@ def main():
     p.add_argument("--format", choices=list(FORMATS_MM),
                    help="ohne Angabe: alle Formate vergleichen, Empfehlung zeigen, dann fragen")
     p.add_argument("--farben", type=int, default=30, help="max. Anzahl Farben (Standard 30)")
-    p.add_argument("--rezepte", type=int, default=8,
-                   help="max. Farben nach Mischrezept, Aufhellungen nicht mitgezählt (Standard 8)")
+    p.add_argument("--mischen", type=int, default=12,
+                   help="max. neue Farben zum Anmischen: Aufhellungen und Mischrezepte, die noch "
+                        "nicht im Topf sind (Standard 12)")
     p.add_argument("--min-breite", type=float, default=2.0,
                    help="jede Fläche muss an ihrer breitesten Stelle so breit sein, in mm "
                         f"(Standard 2.0, mindestens {MIN_WIDTH_FLOOR_MM})")
@@ -64,7 +65,7 @@ def main():
     pots = Pots(HERE / "palettes" / "toepfe.json")
     in_pots = pot_candidates(pots.keys(in_use_only=True), pal, cand)  # preferred when choosing the colors
     rgb = load_photo(args.foto)
-    st = Settings(max_colors=args.farben, max_recipes=args.rezepte,
+    st = Settings(max_colors=args.farben, max_mixes=args.mischen,
                   min_width_mm=args.min_breite, min_neck_mm=args.min_engstelle,
                   blank_background=args.weiss_lassen)
     title = args.foto.stem

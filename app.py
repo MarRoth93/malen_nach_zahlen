@@ -24,7 +24,8 @@ from PIL import Image, UnidentifiedImageError
 
 from pbn.output import legend_rows, preview_rgb, template_svg, weigh_text, write_outputs
 from pbn.paints import amounts, build_candidates, load_palette
-from pbn.pipeline import FORMATS_MM, MIN_WIDTH_FLOOR_MM, Settings, layout, load_photo, make_plan
+from pbn.pipeline import (FORMATS_MM, MIN_WIDTH_FLOOR_MM, Settings, crop_photo, layout, load_photo,
+                          make_plan)
 from pbn.pots import MAX_POTS, Pots, pot_candidates, room_error
 from pbn.recommend import recommend, summarize
 
@@ -35,6 +36,8 @@ EXPORT_DIR = HERE / "exported"
 POTS = Pots(HERE / "palettes" / "toepfe.json")
 EXPORT_LOCK = threading.Lock()  # one export at a time: it hands out pot numbers, then registers them
 KEEP_JOBS = 2  # finished photos kept in memory; an A2 plan is ~100 MB
+MAX_FOCUS = 8  # marked parts per photo
+MIN_CROP = 0.05  # smallest crop, as a fraction of the photo's width and height
 MAX_VARIANTS = 2  # per format, besides the photo's own settings: three side by side
 SUMMARY_KEYS = ("regions", "hours", "tubes", "tints", "recipes", "grams", "contours",
                 "source_ppm", "color_error")
@@ -56,7 +59,8 @@ class Job:
     def __init__(self, name, rgb, st):
         self.id = uuid.uuid4().hex[:12]
         self.name, self.rgb, self.st = name, rgb, st
-        self.landscape = rgb.shape[1] > rgb.shape[0]
+        h, w = crop_photo(rgb, st.crop).shape[:2]
+        self.landscape = w > h
         self.plans, self.summaries, self.cache = {}, {}, {}
         # Other settings for one format, id "A3-40-5": {fmt, st, summary, error}. Their plans
         # sit in self.plans under the same id, so preview, colors and export work unchanged.
@@ -76,13 +80,13 @@ class Job:
             formats.append({"fmt": fmt, "page_mm": page, "area_mm": area, "done": s is not None,
                             "summary": summary(s)})
         variants = [{"id": vid, "fmt": v["fmt"], "farben": v["st"].max_colors,
-                     "rezepte": v["st"].max_recipes, "done": v["summary"] is not None,
+                     "mischen": v["st"].max_mixes, "done": v["summary"] is not None,
                      "error": v["error"], "summary": summary(v["summary"])}
                     for vid, v in list(self.variants.items())]
         return {"id": self.id, "name": self.name, "placeholder": PAL.is_placeholder,
                 "formats": formats, "recommendation": self.recommendation,
                 "reasons": self.reasons, "error": self.error,
-                "base": {"farben": self.st.max_colors, "rezepte": self.st.max_recipes},
+                "base": {"farben": self.st.max_colors, "mischen": self.st.max_mixes},
                 "variants": variants}
 
     def cached(self, key, make):
@@ -106,18 +110,18 @@ def run_job(job):
         job.error = f"Berechnung fehlgeschlagen: {e}"
 
 
-def add_variant(job, fmt, colors, recipes):
-    """Start computing fmt with other color/recipe limits; returns the plan id to show."""
-    if (colors, recipes) == (job.st.max_colors, job.st.max_recipes):
+def add_variant(job, fmt, colors, mixes):
+    """Start computing fmt with other color/mixing limits; returns the plan id to show."""
+    if (colors, mixes) == (job.st.max_colors, job.st.max_mixes):
         return fmt
-    vid = f"{fmt}-{colors}-{recipes}"
+    vid = f"{fmt}-{colors}-{mixes}"
     with job.lock:
         if vid in job.variants:
             return vid
         if sum(v["fmt"] == fmt for v in job.variants.values()) >= MAX_VARIANTS:
             raise ValueError(f"Höchstens {MAX_VARIANTS + 1} Varianten nebeneinander. "
                              "Entferne erst eine.")
-        st = replace(job.st, max_colors=colors, max_recipes=recipes)
+        st = replace(job.st, max_colors=colors, max_mixes=mixes)
         job.variants[vid] = {"fmt": fmt, "st": st, "summary": None, "error": None}
     threading.Thread(target=run_variant, args=(job, vid, st), daemon=True).start()
     return vid
@@ -171,7 +175,7 @@ def save_export(job, plan_id, register=True):
     """Write the export ZIP into EXPORT_DIR (an earlier export of the same name is kept), then
     give the template's new colors their pots, unless register is False."""
     plan, st = job.plans[plan_id], job.settings(plan_id)
-    stem = f"{job.name}_{plan.fmt}_{st.max_colors}-Farben_{st.max_recipes}-Rezepte"
+    stem = f"{job.name}_{plan.fmt}_{st.max_colors}-Farben_{st.max_mixes}-Mischfarben"
     with EXPORT_LOCK:
         numbering = POTS.assign_plan(plan, PAL, CAND)
         msg = room_error(*numbering)
@@ -216,12 +220,40 @@ def int_param(q, name, default, lo, hi):
     return v
 
 
+def boxes_param(q, name, most):
+    """name=x0,y0,x1,y1;…: rectangles as fractions of the photo."""
+    boxes = []
+    for part in filter(None, q.get(name, [""])[0].split(";")):
+        try:
+            x0, y0, x1, y1 = box = tuple(float(v) for v in part.split(","))
+        except ValueError:
+            raise ValueError("Die markierten Bereiche sind nicht lesbar.") from None
+        if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
+            raise ValueError("Ein markierter Bereich liegt nicht im Foto.")
+        boxes.append(box)
+    if len(boxes) > most:
+        raise ValueError(f"Höchstens {most} Bereiche lassen sich markieren.")
+    return tuple(boxes)
+
+
+def crop_param(q):
+    """ausschnitt=x0,y0,x1,y1: the part of the photo to paint; () without it."""
+    crop = boxes_param(q, "ausschnitt", 1)
+    if not crop:
+        return ()
+    x0, y0, x1, y1 = crop[0]
+    if x1 - x0 < MIN_CROP or y1 - y0 < MIN_CROP:
+        raise ValueError("Der Ausschnitt ist zu klein.")
+    return crop[0]
+
+
 def settings_from_query(q):
     st = Settings(max_colors=int_param(q, "farben", 30, 2, 48),
-                  max_recipes=int_param(q, "rezepte", 8, 0, 30),
+                  max_mixes=int_param(q, "mischen", 12, 0, 48),
                   min_width_mm=float(q.get("min_breite", [2.0])[0]),
                   min_neck_mm=float(q.get("min_engstelle", [1.0])[0]),
-                  blank_background=q.get("weiss_lassen", ["0"])[0] == "1")
+                  blank_background=q.get("weiss_lassen", ["0"])[0] == "1",
+                  focus=boxes_param(q, "wichtig", MAX_FOCUS), crop=crop_param(q))
     if st.min_width_mm < MIN_WIDTH_FLOOR_MM:
         raise ValueError(f"Die Mindestbreite muss mindestens {MIN_WIDTH_FLOOR_MM} mm sein, "
                          "sonst passen zweistellige Zahlen nicht in die Flächen.")
@@ -309,7 +341,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     q = parse_qs(url.query)
                     vid = add_variant(job, parts[3], int_param(q, "farben", 30, 2, 48),
-                                      int_param(q, "rezepte", 8, 0, 30))
+                                      int_param(q, "mischen", 12, 0, 48))
                 except ValueError as e:
                     return self.error(400, str(e))
                 return self.send_json({"id": vid})

@@ -8,7 +8,7 @@ python malen.py foto.jpg              # command line: compares A4/A3/A2, recomme
 python malen.py foto.jpg --format A3  # skip the comparison
 ```
 
-Options: `--farben 30` (max colors), `--rezepte 8` (max recipe mixes; tints don't count),
+Options: `--farben 30` (max colors), `--mischen 12` (max new colors to mix: tints and recipes not in a pot yet),
 `--min-breite 2.0` (every area at least this wide at its widest point, mm; at least 2),
 `--min-engstelle 1.0` (narrower spikes and necks go to the neighbouring areas, mm),
 `--weiss-lassen` (white areas touching the picture's edge stay unpainted: no number, no paint;
@@ -17,12 +17,16 @@ in the app: "Weißen Hintergrund frei lassen"), `--palette palettes/....json`.
 The browser app: drop in a photo, see A4, A3 and A2 side by side at their true relative size
 with the recommendation, pick one, compare the numbered template with the painted preview,
 check the color list, and export a ZIP (PDF, SVG template, preview PNG, color list CSV) into
-`exported/` as `<photo>_<format>_<colors>-Farben_<recipes>-Rezepte.zip`; a second export of
+`exported/` as `<photo>_<format>_<colors>-Farben_<mixes>-Mischfarben.zip`; a second export of
 the same gets `_2`, `_3`, … instead of overwriting. Under "Varianten vergleichen" the chosen
-format can be computed with up to two other color/recipe limits and compared side by side,
+format can be computed with up to two other color/mixing limits and compared side by side,
 with tubes, tints, recipes, areas, time and the color error (mean ΔE of the painted colors to
 the smoothed photo, `Plan.color_error`); the variant clicked is the one shown and exported.
-Settings (colors, recipes, minimum sizes) are under "Einstellungen". It only listens on
+Settings (colors, new colors to mix, minimum sizes) are under "Einstellungen". Under "Ausschnitt &
+Wichtiges" you choose the part of the photo to paint (a sheet-shaped rectangle; dragged
+wide it is landscape, dragged tall portrait; without it the photo is trimmed around its
+middle) and drag rectangles over what matters most (faces); their pixels count 15 times
+when the colors are chosen (`FOCUS_WEIGHT` in `pbn/pipeline.py`). It only listens on
 localhost, and photos stay in memory until the app stops ("Beenden" in the page).
 Starting it again while it runs just opens the browser tab. On this laptop it is also in the
 GNOME app list as "Malen nach Zahlen" (`~/.local/share/applications/malen-nach-zahlen.desktop`,
@@ -39,10 +43,13 @@ Command-line output in `ausgabe/<photo name>/`:
 
 ## How it works
 
-1. Crop the photo to the format, fit its light/dark range into what the paints can reach.
+1. Crop the photo to the format (to the chosen part first, if there is one), fit its
+   light/dark range into what the paints can reach.
 2. Choose the colors jointly from tubes, tints (paint + white 1:1, 1:3) and recipes
    (up to 2 paints + white), mixed with a Kubelka-Munk model. A tint must be about 1 ΔE
-   closer than the best tube, a recipe 2.5 ΔE (`KIND_PENALTY` in `pbn/paints.py`).
+   closer than the best tube, a recipe 2.5 ΔE (`KIND_PENALTY` in `pbn/paints.py`). At most
+   12 of them are new colors to mix (`Settings.max_mixes`): tints and recipes count, tubes
+   and colors already in a pot do not.
 3. Merge areas that are too small or thin into their most similar neighbour, smallest first.
    Then a final check (`remove_small` in `pbn/pipeline.py`) guarantees every area is
    ≥ 8 mm² and ≥ 2.0 mm wide at its widest point, and hands parts narrower than 1.0 mm

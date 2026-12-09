@@ -16,16 +16,28 @@ FORMATS_MM = {"A4": (210, 297), "A3": (297, 420), "A2": (420, 594)}
 MARGIN_MM = 10
 PX_PER_MM = 5  # working resolution; outlines are traced at this resolution
 MIN_WIDTH_FLOOR_MM = 2.0  # a 2-digit number at the smallest font size (4.5 pt) is ~2 mm wide
+# Judgment call: a pixel in a part marked as important counts this many times when the colors
+# are chosen. Tried on two portraits at A3: the faces came out 2 ΔE closer, the whole
+# picture up to 0.4 further.
+FOCUS_WEIGHT = 15
 
 
 @dataclass
 class Settings:
     max_colors: int = 30
-    max_recipes: int = 8
+    # New colors to mix: tints and recipes that are not in a pot yet. Judgment call: on 4
+    # photos at A3 without pots, 12 gave the color error of the old limit (8 recipes, any
+    # number of tints: about 20 to mix), 6.07; 8 gave 6.56, 16 gave 5.80.
+    max_mixes: int = 12
     min_width_mm: float = 2.0  # every area is at least this wide at its widest point
     min_area_mm2: float = 8.0
     min_neck_mm: float = 1.0  # narrower spikes and necks go to the surrounding areas
     blank_background: bool = False  # white areas touching the picture's edge stay unpainted
+    # Parts that matter most (faces): (x0, y0, x1, y1) as fractions of the upright photo.
+    focus: tuple = ()
+    # The part of the photo to paint, (x0, y0, x1, y1) as fractions of the upright photo;
+    # empty: all of it. Its shape decides between portrait and landscape.
+    crop: tuple = ()
 
 
 @dataclass
@@ -78,6 +90,15 @@ def load_photo(path):
     return np.asarray(im.convert("RGB"))
 
 
+def crop_photo(arr, crop):
+    """The part of the photo (or of a mask of its size) that Settings.crop selects."""
+    if not crop:
+        return arr
+    H, W = arr.shape[:2]
+    x0, y0, x1, y1 = crop
+    return arr[round(y0 * H):round(y1 * H), round(x0 * W):round(x1 * W)]
+
+
 def layout(fmt, landscape):
     w, h = FORMATS_MM[fmt]
     if landscape:
@@ -101,6 +122,19 @@ def fit_to_area(rgb, area_w, area_h):
     return cv2.resize(np.ascontiguousarray(rgb), size, interpolation=interp), source_ppm
 
 
+def focus_weight(shape, focus, crop, area_w, area_h):
+    """Per-pixel weight at the working resolution for the parts marked in the photo;
+    None when nothing is marked."""
+    if not focus:
+        return None
+    H, W = shape[:2]
+    mask = np.zeros((H, W), np.uint8)
+    for x0, y0, x1, y1 in focus:
+        mask[round(y0 * H):round(y1 * H), round(x0 * W):round(x1 * W)] = 255
+    mask, _ = fit_to_area(crop_photo(mask, crop), area_w, area_h)  # cropped and resized like the photo
+    return np.where(mask > 127, float(FOCUS_WEIGHT), 1.0)
+
+
 def fit_lightness(lab, lo, hi, L_dark, L_white):
     """Map photo lightness [lo, hi] onto the range the paints can reach."""
     out = lab.copy()
@@ -109,10 +143,12 @@ def fit_lightness(lab, lo, hi, L_dark, L_white):
     return out
 
 
-def color_targets(lab, n=256, sample=120_000, seed=0):
+def color_targets(lab, weight=None, n=256, sample=120_000, seed=0):
+    """weight: (H, W) how much each pixel counts; None: all the same."""
     px = lab.reshape(-1, 3)
     rng = np.random.default_rng(seed)
-    px = px[rng.choice(len(px), min(sample, len(px)), replace=False)]
+    p = None if weight is None else weight.ravel() / weight.sum()
+    px = px[rng.choice(len(px), min(sample, len(px)), replace=False, p=p)]
     km = MiniBatchKMeans(n_clusters=n, n_init=3, random_state=seed, batch_size=8192).fit(px)
     w = np.bincount(km.labels_, minlength=n).astype(float)
     keep = w > 0
@@ -128,13 +164,14 @@ def candidate_pool(cand, targets, pots=()):
     return np.unique(np.concatenate([np.flatnonzero(cand.kind != MIX), mixes, np.asarray(pots, int)]))
 
 
-def select_colors(D, w, kinds, max_colors, max_recipes, min_gain=1e-4):
-    """Greedy pick + swap refinement of the color set minimizing weighted mean distance."""
+def select_colors(D, w, to_mix, max_colors, max_mixes, min_gain=1e-4):
+    """Greedy pick + swap refinement of the color set minimizing weighted mean distance.
+    to_mix: (N,) True for the colors that count towards max_mixes."""
     def allowed(sel):
         ok = np.ones(D.shape[1], bool)
         ok[sel] = False
-        if sum(kinds[s] == MIX for s in sel) >= max_recipes:
-            ok[kinds == MIX] = False
+        if to_mix[sel].sum() >= max_mixes:
+            ok[to_mix] = False
         return ok
 
     sel, cur = [], np.full(D.shape[0], 1e3)
@@ -323,6 +360,7 @@ def remove_small(labels, min_area_px, min_width_px, neck_px):
 
 def make_plan(rgb, fmt, pal, cand, st, pots=()):
     """pots: candidate indices of the colors already in pots (pbn.pots.pot_candidates)."""
+    photo_shape, rgb = rgb.shape, crop_photo(rgb, st.crop)
     landscape = rgb.shape[1] > rgb.shape[0]
     page, area = layout(fmt, landscape)
     work, source_ppm = fit_to_area(rgb, area[2], area[3])
@@ -336,12 +374,14 @@ def make_plan(rgb, fmt, pal, cand, st, pots=()):
         smooth = cv2.bilateralFilter(smooth, 0, 18, 0.6 * PX_PER_MM)
     lab = fit_lightness(srgb_to_lab(smooth), lo, hi, L_dark, L_white)
 
-    targets, w = color_targets(lab)
+    targets, w = color_targets(lab, focus_weight(photo_shape, st.focus, st.crop, area[2], area[3]))
     pool = candidate_pool(cand, targets, pots)
     penalty = np.array([KIND_PENALTY[k] + NEW_POT_PENALTY for k in cand.kind[pool]])
-    penalty[np.isin(pool, pots)] = 0.0
+    in_pot = np.isin(pool, pots)
+    penalty[in_pot] = 0.0
     D = color_distance(targets[:, None], cand.lab[pool][None]) + penalty
-    chosen = pool[select_colors(D, w, cand.kind[pool], st.max_colors, st.max_recipes)]
+    to_mix = (cand.kind[pool] != TUBE) & ~in_pot
+    chosen = pool[select_colors(D, w, to_mix, st.max_colors, st.max_mixes)]
 
     labels = assign_pixels(lab, cand.lab[chosen])
     labels = smooth_labels(labels, len(chosen), 0.4 * PX_PER_MM)

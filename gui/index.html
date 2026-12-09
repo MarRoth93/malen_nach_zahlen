@@ -55,7 +55,17 @@
   .field { display: grid; grid-template-columns: 1fr 84px; align-items: center; gap: 4px 12px; margin-bottom: 14px; }
   .field label { font-weight: 500; }
   .field small { grid-column: 1 / -1; color: var(--graphite); font-size: 13px; }
-  .pots-panel { width: 520px; }
+  .pots-panel, .focus-panel { width: 520px; max-width: calc(100vw - 48px); }
+  .focus-panel > p { margin: 0 0 10px; color: var(--graphite); font-size: 14px; }
+  .focus-photo { position: relative; margin-bottom: 12px; cursor: crosshair; touch-action: none; user-select: none; overflow: hidden; }
+  .crop-box { position: absolute; outline: 2px solid #fff; box-shadow: 0 0 0 2000px rgba(35,38,43,.6); pointer-events: none; }
+  .photo-tools { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .photo-tools .btn { padding: 4px 12px; font-size: 14px; margin-left: auto; }
+  .mode { display: inline-flex; border: 1px solid var(--board-line); border-radius: var(--radius-control); overflow: hidden; }
+  .mode button { border: 0; background: var(--paper); padding: 5px 12px; cursor: pointer; }
+  .mode button[aria-pressed="true"] { background: var(--ultramarine-wash); color: var(--ultramarine); font-weight: 600; }
+  .focus-photo img { display: block; width: 100%; pointer-events: none; }
+  .focus-box { position: absolute; border: 2px solid var(--ultramarine); background: rgba(43,63,184,.18); cursor: pointer; }
   .pots-panel li.off .swatch, .pots-panel li.off .nr, .pots-panel li.off .what { opacity: .4; }
   .pot-all { display: flex; gap: 8px; margin-bottom: 10px; }
   .pot-all .btn { padding: 4px 12px; font-size: 14px; }
@@ -184,11 +194,26 @@
       <summary class="btn">Einstellungen</summary>
       <div class="settings-panel">
         <div class="field"><label for="farben">Farben höchstens</label><input id="farben" type="number" min="2" max="48" value="30"></div>
-        <div class="field"><label for="rezepte">Mischrezepte höchstens</label><input id="rezepte" type="number" min="0" max="30" value="8"><small>Aufhellungen mit Weiß zählen nicht mit.</small></div>
+        <div class="field"><label for="mischen">Neue Mischfarben höchstens</label><input id="mischen" type="number" min="0" max="48" value="12"><small>Aufhellungen mit Weiß und Mischrezepte, die du für dieses Bild neu anmischen müsstest. Farben aus der Tube und Farben, die schon im Topf sind, zählen nicht mit.</small></div>
         <div class="field"><label for="min_breite">Mindestbreite (mm)</label><input id="min_breite" type="number" min="2" step="0.1" value="2.0"><small>So breit ist jede Fläche an ihrer breitesten Stelle, damit die Zahl hineinpasst.</small></div>
         <div class="field"><label for="min_engstelle">Engstellen (mm)</label><input id="min_engstelle" type="number" min="0.5" step="0.1" value="1.0"><small>Schmalere Spitzen und Stege gehen an die Nachbarflächen.</small></div>
         <div class="field check"><label for="weiss_lassen">Weißen Hintergrund frei lassen</label><input id="weiss_lassen" type="checkbox"><small>Weiße Flächen am Bildrand werden nicht bemalt und bekommen keine Zahl, z. B. bei Motiven auf weißem Grund.</small></div>
         <button class="btn primary" id="recompute" disabled>Neu berechnen</button>
+      </div>
+    </details>
+    <details class="settings" id="focusPanel" hidden>
+      <summary class="btn" id="focusBtn">Ausschnitt &amp; Wichtiges</summary>
+      <div class="settings-panel focus-panel">
+        <div class="photo-tools">
+          <div class="mode" role="group" aria-label="Werkzeug">
+            <button type="button" data-mode="crop" aria-pressed="true">Ausschnitt</button>
+            <button type="button" data-mode="focus" aria-pressed="false">Wichtiges</button>
+          </div>
+          <button class="btn" type="button" id="cropReset" disabled>Ganzes Foto</button>
+        </div>
+        <p id="photoHelp"></p>
+        <div class="focus-photo" id="focusPhoto"><img id="focusImg" alt="Foto zum Markieren"></div>
+        <button class="btn primary" id="focusApply" disabled>Neu berechnen</button>
       </div>
     </details>
     <details class="settings" id="potsPanel">
@@ -220,12 +245,12 @@
 
   <section class="variants" id="variants" hidden aria-labelledby="variantsTitle">
     <h2 id="variantsTitle">Varianten vergleichen</h2>
-    <p>Dasselbe Format mit anderen Grenzen für Farben und Mischrezepte. Farbabweichung: wie weit die gemalten Farben im Mittel vom Foto entfernt sind, kleiner ist näher. Klick auf eine Variante zeigt sie unten an; exportiert wird die angezeigte.</p>
+    <p>Dasselbe Format mit anderen Grenzen für Farben und neue Mischfarben. Farbabweichung: wie weit die gemalten Farben im Mittel vom Foto entfernt sind, kleiner ist näher. Klick auf eine Variante zeigt sie unten an; exportiert wird die angezeigte.</p>
     <div class="variant-row" id="variantRow">
       <form class="variant-add" id="variantAdd">
         <strong>Variante hinzufügen</strong>
         <div class="field"><label for="vFarben">Farben höchstens</label><input id="vFarben" type="number" min="2" max="48" value="30"></div>
-        <div class="field"><label for="vRezepte">Mischrezepte höchstens</label><input id="vRezepte" type="number" min="0" max="30" value="8"><small>Aufhellungen mit Weiß zählen nicht mit.</small></div>
+        <div class="field"><label for="vMischen">Neue Mischfarben höchstens</label><input id="vMischen" type="number" min="0" max="48" value="12"><small>Aufhellungen und Mischrezepte, die noch nicht im Topf sind.</small></div>
         <button class="btn primary" type="submit">Berechnen</button>
         <p class="note" id="variantError" role="status"></p>
       </form>
@@ -274,17 +299,31 @@ const fmtGrams = g => g < 0.05 ? "< 0,1 g" : fmtNum(g, 1) + " g";
 const fmtCm = mm => fmtNum(mm / 10, 1).replace(",0", "");
 // chosen: the format; active: the plan shown below and exported, the format's own id or a variant's
 let job = null, status = null, chosen = null, active = null, lastFile = null, poll = null, zoom = 1;
+// focus: the parts marked as important, [x0, y0, x1, y1] as fractions of the photo
+// crop: the part of the photo to paint, same form; null: all of it
+// focusDraft: the rectangle being dragged, for the tool in photoMode ("crop" or "focus")
+let focus = [], crop = null, focusDraft = null, photoMode = "crop";
+const MAX_FOCUS = 8, MIN_CROP = 0.05;
+// Width / height of a landscape sheet's painted area (A3). A4 and A2 differ by under 1 %;
+// the app trims that from the middle.
+const PAGE_RATIO = 400 / 277;
+const PHOTO_HELP = {
+  crop: "Zieh ein Rechteck über den Teil des Fotos, den du malen möchtest. Es hat immer die Form des Blatts: breit gezogen wird es ein Querformat, hoch gezogen ein Hochformat. Je enger der Ausschnitt, desto größer werden Gesichter auf dem Blatt.",
+  focus: "Zieh Rechtecke über das, was im Bild am meisten zählt, zum Beispiel Gesichter. Die Farben werden dann vor allem für diese Stellen gewählt; der Rest kann etwas ungenauer werden. Ein Klick auf ein Rechteck entfernt es." };
 
 function params() {
   const q = new URLSearchParams();
-  for (const k of ["farben", "rezepte", "min_breite", "min_engstelle"]) q.set(k, $(k).value);
+  for (const k of ["farben", "mischen", "min_breite", "min_engstelle"]) q.set(k, $(k).value);
   q.set("weiss_lassen", $("weiss_lassen").checked ? "1" : "0");
+  if (focus.length) q.set("wichtig", focus.map(b => b.map(v => v.toFixed(3)).join(",")).join(";"));
+  if (crop) q.set("ausschnitt", crop.map(v => v.toFixed(4)).join(","));
   return q;
 }
 
 function showError(msg) { $("error").textContent = msg; $("error").hidden = !msg; }
 
 async function upload(file) {
+  if (file !== lastFile) { focus = []; crop = null; }  // crop and marks belong to one photo
   lastFile = file;
   showError("");
   chosen = active = null;
@@ -295,12 +334,16 @@ async function upload(file) {
   $("newPhoto").hidden = false;
   $("photoName").textContent = file.name;
   $("recompute").disabled = true;
+  $("focusApply").disabled = true;
   const res = await fetch("/api/jobs?" + params(), {
     method: "POST", body: file, headers: { "X-Filename": encodeURIComponent(file.name) } });
   const data = await res.json();
   if (!res.ok) { showError(data.error); $("drop").hidden = false; return; }
   job = data.id;
   status = null;
+  $("focusImg").src = `/api/jobs/${job}/photo.jpg`;
+  $("focusPanel").hidden = false;
+  renderFocus();
   $("table").hidden = false;
   clearInterval(poll);
   await refresh();
@@ -377,14 +420,14 @@ function choose(fmt) {
   chosen = fmt;
   markChosen();
   $("vFarben").value = status.base.farben;
-  $("vRezepte").value = status.base.rezepte;
+  $("vMischen").value = status.base.mischen;
   $("variantError").textContent = "";
   $("variants").hidden = false;
   renderVariants();
   show(fmt);
 }
 
-const limits = v => `bis ${v.farben} Farben, ${v.rezepte ? `bis ${v.rezepte} Rezepte` : "ohne Rezepte"}`;
+const limits = v => `bis ${v.farben} Farben, ${v.mischen ? `bis ${v.mischen} neue Mischfarben` : "ohne neue Mischfarben"}`;
 
 function variantList() {  // the chosen format: own settings first, then its variants
   const f = status.formats.find(x => x.fmt === chosen);
@@ -490,6 +533,51 @@ async function loadPots() {
       <button class="variant-remove" type="button" data-nr="${p.nr}" aria-label="Topf ${p.nr} löschen">löschen</button></span></li>`; }).join("");
 }
 
+function renderFocus() {
+  const box = $("focusPhoto");
+  for (const el of box.querySelectorAll(".focus-box, .crop-box")) el.remove();
+  const place = (el, b) => Object.assign(el.style, { left: b[0] * 100 + "%", top: b[1] * 100 + "%",
+    width: (b[2] - b[0]) * 100 + "%", height: (b[3] - b[1]) * 100 + "%" });
+  const drawing = focusDraft && photoMode;
+  const shownCrop = drawing === "crop" ? focusDraft : crop;
+  if (shownCrop) {
+    const el = document.createElement("div");
+    el.className = "crop-box";
+    place(el, shownCrop);
+    box.appendChild(el);
+  }
+  (drawing === "focus" ? [...focus, focusDraft] : focus).forEach((b, i) => {
+    const el = document.createElement("div");
+    el.className = "focus-box";
+    if (i < focus.length) { el.dataset.i = i; el.title = "Markierung entfernen"; }
+    place(el, b);
+    box.appendChild(el);
+  });
+  const set = [crop && "Ausschnitt", focus.length && `${focus.length} markiert`].filter(Boolean);
+  $("focusBtn").textContent = "Ausschnitt & Wichtiges" + (set.length ? ` (${set.join(", ")})` : "");
+  $("cropReset").disabled = !crop;
+  $("photoHelp").textContent = PHOTO_HELP[photoMode];
+  for (const b of document.querySelectorAll(".mode button"))
+    b.setAttribute("aria-pressed", String(b.dataset.mode === photoMode));
+}
+
+// The sheet-shaped rectangle dragged from (sx, sy) towards (x, y), kept inside the photo.
+function cropRect(sx, sy, x, y) {
+  const r = $("focusPhoto").getBoundingClientRect();
+  const dx = (x - sx) * r.width, dy = (y - sy) * r.height;
+  const ratio = Math.abs(dx) >= Math.abs(dy) ? PAGE_RATIO : 1 / PAGE_RATIO;
+  const roomW = (dx >= 0 ? 1 - sx : sx) * r.width, roomH = (dy >= 0 ? 1 - sy : sy) * r.height;
+  const w = Math.min(Math.max(Math.abs(dx), Math.abs(dy) * ratio), roomW, roomH * ratio);
+  const fx = w / r.width, fy = w / ratio / r.height;
+  return [dx >= 0 ? sx : sx - fx, dy >= 0 ? sy : sy - fy, dx >= 0 ? sx + fx : sx, dy >= 0 ? sy + fy : sy];
+}
+
+function focusPoint(e) {
+  const r = $("focusPhoto").getBoundingClientRect();
+  const clamp = v => Math.min(1, Math.max(0, v));
+  return [clamp((e.clientX - r.left) / r.width), clamp((e.clientY - r.top) / r.height)];
+}
+
 function applyWipe() {
   const v = $("wipe").value;
   $("painted").style.clipPath = `inset(0 ${100 - v}% 0 0)`;
@@ -515,13 +603,49 @@ document.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if (
 $("wipe").addEventListener("input", applyWipe);
 for (const b of document.querySelectorAll(".zoom button"))
   b.addEventListener("click", () => { zoom = Number(b.dataset.zoom); applyZoom(); });
-for (const k of ["farben", "rezepte", "min_breite", "min_engstelle", "weiss_lassen"])
+for (const k of ["farben", "mischen", "min_breite", "min_engstelle", "weiss_lassen"])
   $(k).addEventListener("input", () => { $("recompute").disabled = !lastFile; });
+$("focusPhoto").addEventListener("pointerdown", e => {
+  if (photoMode === "focus" && e.target.dataset.i !== undefined) {  // a click on a mark removes it
+    focus.splice(Number(e.target.dataset.i), 1);
+    $("focusApply").disabled = false;
+    return renderFocus();
+  }
+  if (photoMode === "focus" && focus.length >= MAX_FOCUS) return;
+  const [x, y] = focusPoint(e);
+  focusDraft = [x, y, x, y];
+  focusDraft.start = [x, y];
+  $("focusPhoto").setPointerCapture(e.pointerId);
+});
+$("focusPhoto").addEventListener("pointermove", e => {
+  if (!focusDraft) return;
+  const [x, y] = focusPoint(e), [sx, sy] = focusDraft.start;
+  Object.assign(focusDraft, photoMode === "crop" ? cropRect(sx, sy, x, y)
+    : [Math.min(sx, x), Math.min(sy, y), Math.max(sx, x), Math.max(sy, y)]);
+  renderFocus();
+});
+for (const ev of ["pointerup", "pointercancel"])
+  $("focusPhoto").addEventListener(ev, () => {
+    if (!focusDraft) return;
+    const [x0, y0, x1, y1] = focusDraft;
+    const least = photoMode === "crop" ? MIN_CROP : 0.02;  // not an accidental click
+    if (x1 - x0 >= least && y1 - y0 >= least) {
+      if (photoMode === "crop") crop = [x0, y0, x1, y1];
+      else focus.push([x0, y0, x1, y1]);
+      $("focusApply").disabled = false;
+    }
+    focusDraft = null;
+    renderFocus();
+  });
+for (const b of document.querySelectorAll(".mode button"))
+  b.addEventListener("click", () => { photoMode = b.dataset.mode; renderFocus(); });
+$("cropReset").addEventListener("click", () => { crop = null; $("focusApply").disabled = false; renderFocus(); });
+$("focusApply").addEventListener("click", () => { $("focusPanel").open = false; if (lastFile) upload(lastFile); });
 $("recompute").addEventListener("click", () => { $("settings").open = false; if (lastFile) upload(lastFile); });
 $("variantAdd").addEventListener("submit", async e => {
   e.preventDefault();
   $("variantError").textContent = "";
-  const q = new URLSearchParams({ farben: $("vFarben").value, rezepte: $("vRezepte").value });
+  const q = new URLSearchParams({ farben: $("vFarben").value, mischen: $("vMischen").value });
   const res = await fetch(`/api/jobs/${job}/${chosen}/variants?` + q, { method: "POST" });
   const data = await res.json();
   if (!res.ok) { $("variantError").textContent = data.error; return; }
