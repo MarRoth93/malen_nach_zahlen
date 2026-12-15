@@ -96,5 +96,6 @@ the angle; leave them out with `--ohne`.
 - Every paint has the same tinting strength until a tint sheet is measured (`S` per paint
   in the palette file).
 - Paint amounts assume 0.03 g/cm² for two coats plus 30 % (`GRAMS_PER_CM2`). A new mixed
-  color is weighed out for one full pot, 10 g (`POT_G`), or more if the painting needs more;
-  "Töpfe" shows the 10 g amounts of every mixed pot, for mixing or refilling it.
+  color is always weighed out for exactly one full pot, 5 g (`POT_G`); a color that needs
+  more than that is mixed again. "Töpfe" shows the 5 g amounts of every mixed pot, for
+  mixing or refilling it.

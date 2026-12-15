@@ -26,9 +26,8 @@ KL = 0.65
 # before and after a first painting to calibrate it.
 GRAMS_PER_CM2 = 0.03
 AMOUNT_MARGIN = 1.3
-MIN_PART_G = 0.3  # smallest weighable part on a 0.01 g scale (about 3 % error)
-# A new color is mixed to fill a pot completely: pots are reused in later templates.
-POT_G = 10.0
+# A pot holds this much, and every mixed color is weighed out to fill it exactly.
+POT_G = 5.0
 
 
 def srgb_to_linear(rgb):
@@ -137,11 +136,10 @@ def describe(pal, kind, recipe):
 
 
 def amounts(recipe, area_cm2):
-    """Grams needed for an area, and the grams of each part of the batch to weigh out."""
+    """Grams needed for an area, and the grams of each part to weigh out for one full pot."""
     need = area_cm2 * GRAMS_PER_CM2 * AMOUNT_MARGIN
     if len(recipe) == 1:
         return need, []
     frac = np.array([p for _, p in recipe], float)
     frac /= frac.sum()
-    batch = max(need, POT_G, MIN_PART_G / frac.min())
-    return need, list(frac * batch)
+    return need, list(frac * POT_G)
