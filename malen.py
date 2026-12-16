@@ -11,7 +11,7 @@ from pathlib import Path
 from pbn.output import comparison_png, write_outputs
 from pbn.paints import build_candidates, load_palette
 from pbn.pipeline import FORMATS_MM, MIN_WIDTH_FLOOR_MM, Settings, load_photo, make_plan
-from pbn.pots import Pots, pot_candidates, room_error
+from pbn.pots import Pots, fresh_numbering, pot_candidates, room_error
 from pbn.recommend import summarize, recommend
 
 HERE = Path(__file__).resolve().parent
@@ -49,6 +49,9 @@ def main():
                    help="weiße Flächen am Bildrand nicht bemalen: keine Zahl, keine Farbe")
     p.add_argument("--ohne-toepfe", action="store_true",
                    help="neue Farben nicht in die Topfliste aufnehmen (z. B. für einen Test)")
+    p.add_argument("--geschenk", action="store_true",
+                   help="Bild zum Verschenken: die Töpfe gehen mit, also ohne Topfliste "
+                        "(Farben 1, 2, …, alle neu anzumischen, nichts wird gespeichert)")
     p.add_argument("--palette", type=Path, default=HERE / "palettes" / "gemessen.json")
     p.add_argument("--ausgabe", type=Path, default=HERE / "ausgabe")
     args = p.parse_args()
@@ -63,7 +66,8 @@ def main():
         print("Hinweis: Platzhalter-Farben – Vorschau und Rezepte sind noch nicht verlässlich.")
     cand = build_candidates(pal)
     pots = Pots(HERE / "palettes" / "toepfe.json")
-    in_pots = pot_candidates(pots.keys(in_use_only=True), pal, cand)  # preferred when choosing the colors
+    # preferred when choosing the colors; a gift's pots are given away, so it uses none
+    in_pots = [] if args.geschenk else pot_candidates(pots.keys(in_use_only=True), pal, cand)
     rgb = load_photo(args.foto)
     st = Settings(max_colors=args.farben, max_mixes=args.mischen,
                   min_width_mm=args.min_breite, min_neck_mm=args.min_engstelle,
@@ -101,12 +105,12 @@ def main():
         print(f"\nVergleichsbild: {cmp_path}")
         fmt = ask_format(rec) if sys.stdin.isatty() else rec
 
-    numbering = pots.assign_plan(plans[fmt], pal, cand)
+    numbering = fresh_numbering(plans[fmt]) if args.geschenk else pots.assign_plan(plans[fmt], pal, cand)
     msg = room_error(*numbering)
     if msg:
         sys.exit(msg)
     pdf_path, rows = write_outputs(plans[fmt], pal, cand, out_dir, title, numbering)
-    if not args.ohne_toepfe:
+    if not (args.ohne_toepfe or args.geschenk):
         pots.register_plan(plans[fmt], pal, cand, numbering[0], f"{title}_{fmt}")
     print(f"\nFarbliste {fmt}:")
     for r in rows:

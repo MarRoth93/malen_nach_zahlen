@@ -63,6 +63,10 @@
   .photo-tools .btn { padding: 4px 12px; font-size: 14px; margin-left: auto; }
   .mode { display: inline-flex; border: 1px solid var(--board-line); border-radius: var(--radius-control); overflow: hidden; }
   .mode button { border: 0; background: var(--paper); padding: 5px 12px; cursor: pointer; }
+  .purpose { display: grid; justify-items: center; gap: 6px; }
+  .purpose small { color: var(--graphite); font-size: 13px; max-width: 46ch; }
+  .settings-panel .purpose { justify-items: start; margin-bottom: 14px; }
+  .settings-panel .purpose strong { font-weight: 500; }
   .mode button[aria-pressed="true"] { background: var(--ultramarine-wash); color: var(--ultramarine); font-weight: 600; }
   .focus-photo img { display: block; width: 100%; pointer-events: none; }
   .focus-box { position: absolute; border: 2px solid var(--ultramarine); background: rgba(43,63,184,.18); cursor: pointer; }
@@ -198,6 +202,10 @@
         <div class="field"><label for="min_breite">Mindestbreite (mm)</label><input id="min_breite" type="number" min="2" step="0.1" value="2.0"><small>So breit ist jede Fläche an ihrer breitesten Stelle, damit die Zahl hineinpasst.</small></div>
         <div class="field"><label for="min_engstelle">Engstellen (mm)</label><input id="min_engstelle" type="number" min="0.5" step="0.1" value="1.0"><small>Schmalere Spitzen und Stege gehen an die Nachbarflächen.</small></div>
         <div class="field check"><label for="weiss_lassen">Weißen Hintergrund frei lassen</label><input id="weiss_lassen" type="checkbox"><small>Weiße Flächen am Bildrand werden nicht bemalt und bekommen keine Zahl, z. B. bei Motiven auf weißem Grund.</small></div>
+        <div class="purpose"><strong>Wofür ist das Bild?</strong><div class="mode" role="group" aria-label="Wofür ist das Bild?">
+          <button type="button" data-purpose="me" aria-pressed="true">Für mich</button>
+          <button type="button" data-purpose="gift" aria-pressed="false">Geschenk</button>
+        </div><small class="purpose-help"></small></div>
         <button class="btn primary" id="recompute" disabled>Neu berechnen</button>
       </div>
     </details>
@@ -233,6 +241,10 @@
   <section class="drop" id="drop" tabindex="0" aria-label="Foto auswählen">
     <h2>Welches Foto möchtest du malen?</h2>
     <p>Zieh ein Foto hierher. Du siehst es danach als A4, A3 und A2 nebeneinander und wählst das Format, das du malen möchtest.</p>
+    <div class="purpose"><div class="mode" role="group" aria-label="Wofür ist das Bild?">
+          <button type="button" data-purpose="me" aria-pressed="true">Für mich</button>
+          <button type="button" data-purpose="gift" aria-pressed="false">Geschenk</button>
+        </div><small class="purpose-help"></small></div>
     <button class="btn primary" id="pick" type="button">Foto auswählen</button>
   </section>
 
@@ -281,7 +293,7 @@
     <aside class="colors">
       <div class="export">
         <button class="btn primary" id="exportBtn">Vorlage exportieren</button>
-        <label><input type="checkbox" id="noPots"> Neue Farben nicht als Töpfe speichern</label>
+        <label id="noPotsLabel"><input type="checkbox" id="noPots"> Neue Farben nicht als Töpfe speichern</label>
         <small>Eine ZIP-Datei im Ordner <code>exported</code> mit der Druckvorlage als PDF (Linien, Farbliste, Vorschau), nur den Linien als eigenes PDF zum Drucken, der Vorlage als SVG, der Vorschau als PNG und der Farbliste als CSV.</small>
         <small id="exportNote" role="status"></small>
       </div>
@@ -303,6 +315,11 @@ let job = null, status = null, chosen = null, active = null, lastFile = null, po
 // crop: the part of the photo to paint, same form; null: all of it
 // focusDraft: the rectangle being dragged, for the tool in photoMode ("crop" or "focus")
 let focus = [], crop = null, focusDraft = null, photoMode = "crop";
+// gift: the picture is given away with its pots, so it neither uses nor fills the pot list
+let gift = false;
+const PURPOSE_HELP = {
+  me: "Die Farben kommen in deine Töpfe: vorhandene Töpfe werden bevorzugt, neue Farben beim Exportieren als Töpfe gespeichert.",
+  gift: "Die Töpfe gehen mit dem Bild weg: alle Farben werden neu angemischt und mit 1, 2, … nummeriert, deine Topfliste bleibt, wie sie ist." };
 const MAX_FOCUS = 8, MIN_CROP = 0.05;
 // Width / height of a landscape sheet's painted area (A3). A4 and A2 differ by under 1 %;
 // the app trims that from the middle.
@@ -315,9 +332,16 @@ function params() {
   const q = new URLSearchParams();
   for (const k of ["farben", "mischen", "min_breite", "min_engstelle"]) q.set(k, $(k).value);
   q.set("weiss_lassen", $("weiss_lassen").checked ? "1" : "0");
+  q.set("geschenk", gift ? "1" : "0");
   if (focus.length) q.set("wichtig", focus.map(b => b.map(v => v.toFixed(3)).join(",")).join(";"));
   if (crop) q.set("ausschnitt", crop.map(v => v.toFixed(4)).join(","));
   return q;
+}
+
+function renderPurpose() {
+  for (const b of document.querySelectorAll("[data-purpose]"))
+    b.setAttribute("aria-pressed", String((b.dataset.purpose === "gift") === gift));
+  for (const el of document.querySelectorAll(".purpose-help")) el.textContent = PURPOSE_HELP[gift ? "gift" : "me"];
 }
 
 function showError(msg) { $("error").textContent = msg; $("error").hidden = !msg; }
@@ -332,7 +356,7 @@ async function upload(file) {
   for (const el of document.querySelectorAll(".variant")) el.remove();  // ids repeat across photos
   $("drop").hidden = true;
   $("newPhoto").hidden = false;
-  $("photoName").textContent = file.name;
+  $("photoName").textContent = file.name + (gift ? " · Geschenk" : "");
   $("recompute").disabled = true;
   $("focusApply").disabled = true;
   const res = await fetch("/api/jobs?" + params(), {
@@ -503,9 +527,12 @@ async function loadNumbers(id) {
   const rows = await (await fetch(`/api/jobs/${job}/${id}/colors`)).json();
   if (active !== id) return;
   const grams = rows.reduce((s, r) => s + r.need, 0), inPot = rows.filter(r => r.in_pot).length;
-  $("colorsSummary").textContent = `${rows.length} Farben, davon ${inPot} schon im Topf`
-    + (inPot < rows.length ? ` und ${rows.length - inPot} neu (★: anmischen, in einen neuen Topf füllen)` : "")
+  $("colorsSummary").textContent = (status.gift
+    ? `Geschenk: ${rows.length} Farben, alle neu (★: anmischen, in einen Topf zum Verschenken füllen)`
+    : `${rows.length} Farben, davon ${inPot} schon im Topf`
+      + (inPot < rows.length ? ` und ${rows.length - inPot} neu (★: anmischen, in einen neuen Topf füllen)` : ""))
     + `, zusammen etwa ${fmtNum(grams)} g Farbe.`;
+  $("noPotsLabel").hidden = status.gift;
   $("placeholderNote").hidden = !status.placeholder;
   $("colorList").innerHTML = rows.map(r => {
     const sub = r.in_pot ? "schon im Topf" : r.weigh ? `abwiegen: ${r.weigh}` : "";
@@ -557,7 +584,7 @@ function renderFocus() {
   $("focusBtn").textContent = "Ausschnitt & Wichtiges" + (set.length ? ` (${set.join(", ")})` : "");
   $("cropReset").disabled = !crop;
   $("photoHelp").textContent = PHOTO_HELP[photoMode];
-  for (const b of document.querySelectorAll(".mode button"))
+  for (const b of document.querySelectorAll(".mode button[data-mode]"))
     b.setAttribute("aria-pressed", String(b.dataset.mode === photoMode));
 }
 
@@ -592,7 +619,9 @@ function applyZoom() {
 
 $("pick").addEventListener("click", e => { e.stopPropagation(); $("file").click(); });
 $("drop").addEventListener("click", () => $("file").click());
-$("drop").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
+$("drop").addEventListener("keydown", e => {
+  if (e.target.closest(".purpose")) return;
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
 $("newPhoto").addEventListener("click", () => $("file").click());
 $("file").addEventListener("change", e => { if (e.target.files[0]) upload(e.target.files[0]); e.target.value = ""; });
 for (const ev of ["dragenter", "dragover"])
@@ -637,9 +666,17 @@ for (const ev of ["pointerup", "pointercancel"])
     focusDraft = null;
     renderFocus();
   });
-for (const b of document.querySelectorAll(".mode button"))
+for (const b of document.querySelectorAll(".mode button[data-mode]"))
   b.addEventListener("click", () => { photoMode = b.dataset.mode; renderFocus(); });
 $("cropReset").addEventListener("click", () => { crop = null; $("focusApply").disabled = false; renderFocus(); });
+for (const b of document.querySelectorAll("[data-purpose]"))
+  b.addEventListener("click", e => {
+    e.stopPropagation();  // on the drop sheet a click would open the file picker
+    if (gift === (b.dataset.purpose === "gift")) return;
+    gift = !gift;
+    renderPurpose();
+    $("recompute").disabled = !lastFile;  // a loaded photo is computed again with "Neu berechnen"
+  });
 $("focusApply").addEventListener("click", () => { $("focusPanel").open = false; if (lastFile) upload(lastFile); });
 $("recompute").addEventListener("click", () => { $("settings").open = false; if (lastFile) upload(lastFile); });
 $("variantAdd").addEventListener("submit", async e => {
@@ -657,10 +694,10 @@ $("exportBtn").addEventListener("click", async () => {
   $("exportBtn").disabled = true;
   $("exportNote").textContent = "Wird exportiert …";
   try {
-    const noPots = $("noPots").checked;
+    const noPots = $("noPots").checked || status.gift;
     const res = await fetch(`/api/jobs/${job}/${active}/export?toepfe=${noPots ? 0 : 1}`, { method: "POST" });
     const data = await res.json();
-    $("exportNote").textContent = res.ok ? `Gespeichert: ${data.file}` + (noPots ? " (Farben nicht als Töpfe gespeichert)" : "") : data.error;
+    $("exportNote").textContent = res.ok ? `Gespeichert: ${data.file}` + (status.gift ? " (Geschenk, Farben nicht als Töpfe gespeichert)" : noPots ? " (Farben nicht als Töpfe gespeichert)" : "") : data.error;
     if (res.ok) { await loadPots(); await loadNumbers(active); }  // its new colors now have pots
   } catch {
     $("exportNote").textContent = "Export fehlgeschlagen: die App läuft nicht mehr.";
@@ -695,6 +732,7 @@ for (const [id, on] of [["potsAllOn", 1], ["potsAllOff", 0]])
     if (active) await loadNumbers(active);
   });
 loadPots();
+renderPurpose();
 window.addEventListener("resize", () => { if (status) renderSheets(status); });
 </script>
 </body>

@@ -1,0 +1,6 @@
+#!/bin/bash
+# Starts the app from the project folder this .app sits in; it opens the browser itself.
+# If it is already running, app.py only opens the browser tab.
+DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$DIR" || exit 1
+nohup ./.venv/bin/python app.py >> "$HOME/Library/Logs/malen_nach_zahlen.log" 2>&1 &

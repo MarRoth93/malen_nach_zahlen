@@ -26,7 +26,7 @@ from pbn.output import legend_rows, preview_rgb, template_svg, weigh_text, write
 from pbn.paints import amounts, build_candidates, load_palette
 from pbn.pipeline import (FORMATS_MM, MIN_WIDTH_FLOOR_MM, Settings, crop_photo, layout, load_photo,
                           make_plan)
-from pbn.pots import MAX_POTS, Pots, pot_candidates, room_error
+from pbn.pots import MAX_POTS, Pots, fresh_numbering, pot_candidates, room_error
 from pbn.recommend import recommend, summarize
 
 HERE = Path(__file__).resolve().parent
@@ -56,9 +56,11 @@ def compute_plan(rgb, fmt, palette_path, st, pot_keys):
 
 
 class Job:
-    def __init__(self, name, rgb, st):
+    def __init__(self, name, rgb, st, gift=False):
         self.id = uuid.uuid4().hex[:12]
         self.name, self.rgb, self.st = name, rgb, st
+        # A gift: its pots are given away, so it neither uses the pot list nor adds to it
+        self.gift = gift
         h, w = crop_photo(rgb, st.crop).shape[:2]
         self.landscape = w > h
         self.plans, self.summaries, self.cache = {}, {}, {}
@@ -67,6 +69,14 @@ class Job:
         self.variants = {}
         self.recommendation, self.reasons, self.error = None, [], None
         self.lock = threading.Lock()
+
+    def pot_keys(self):
+        """Pots to prefer when choosing the colors; none for a gift."""
+        return [] if self.gift else POTS.keys(in_use_only=True)
+
+    def numbering(self, plan):
+        """(number, in pot) per color: pot numbers, or 1, 2, … for a gift."""
+        return fresh_numbering(plan) if self.gift else POTS.assign_plan(plan, PAL, CAND)
 
     def settings(self, plan_id):
         return self.variants[plan_id]["st"] if plan_id in self.variants else self.st
@@ -83,7 +93,7 @@ class Job:
                      "mischen": v["st"].max_mixes, "done": v["summary"] is not None,
                      "error": v["error"], "summary": summary(v["summary"])}
                     for vid, v in list(self.variants.items())]
-        return {"id": self.id, "name": self.name, "placeholder": PAL.is_placeholder,
+        return {"id": self.id, "name": self.name, "placeholder": PAL.is_placeholder, "gift": self.gift,
                 "formats": formats, "recommendation": self.recommendation,
                 "reasons": self.reasons, "error": self.error,
                 "base": {"farben": self.st.max_colors, "mischen": self.st.max_mixes},
@@ -98,7 +108,7 @@ class Job:
 
 def run_job(job):
     try:
-        futures = {POOL.submit(compute_plan, job.rgb, fmt, str(PALETTE_PATH), job.st, POTS.keys(in_use_only=True)): fmt
+        futures = {POOL.submit(compute_plan, job.rgb, fmt, str(PALETTE_PATH), job.st, job.pot_keys()): fmt
                    for fmt in FORMATS_MM}
         for fut in as_completed(futures):
             fmt = futures[fut]
@@ -130,7 +140,7 @@ def add_variant(job, fmt, colors, mixes):
 def run_variant(job, vid, st):
     fmt = job.variants[vid]["fmt"]
     try:
-        plan = POOL.submit(compute_plan, job.rgb, fmt, str(PALETTE_PATH), st, POTS.keys(in_use_only=True)).result()
+        plan = POOL.submit(compute_plan, job.rgb, fmt, str(PALETTE_PATH), st, job.pot_keys()).result()
         summary = summarize(plan, CAND)
     except Exception as e:  # shown on the variant instead of a silent hang
         with job.lock:
@@ -173,11 +183,13 @@ def export_zip(job, plan_id, stem, numbering):
 
 def save_export(job, plan_id, register=True):
     """Write the export ZIP into EXPORT_DIR (an earlier export of the same name is kept), then
-    give the template's new colors their pots, unless register is False."""
+    give the template's new colors their pots, unless register is False or it is a gift."""
     plan, st = job.plans[plan_id], job.settings(plan_id)
     stem = f"{job.name}_{plan.fmt}_{st.max_colors}-Farben_{st.max_mixes}-Mischfarben"
+    if job.gift:
+        stem += "_Geschenk"
     with EXPORT_LOCK:
-        numbering = POTS.assign_plan(plan, PAL, CAND)
+        numbering = job.numbering(plan)
         msg = room_error(*numbering)
         if msg:
             raise ValueError(msg)
@@ -191,7 +203,7 @@ def save_export(job, plan_id, register=True):
                 break
             except FileExistsError:
                 continue
-        if register:
+        if register and not job.gift:
             POTS.register_plan(plan, PAL, CAND, numbering[0], path.stem)
         return path
 
@@ -309,11 +321,11 @@ class Handler(BaseHTTPRequestHandler):
         # numbers come from the pot list, so these are cached per version of it
         if what == "template.svg":
             body = job.cached((fmt, "svg", POTS.version),
-                              lambda: template_svg(plan, POTS.assign_plan(plan, PAL, CAND)[0]).encode())
+                              lambda: template_svg(plan, job.numbering(plan)[0]).encode())
             return self.send(200, body, "image/svg+xml")
         if what == "colors":
             rows = job.cached((fmt, "rows", POTS.version),
-                              lambda: legend_rows(plan, PAL, CAND, POTS.assign_plan(plan, PAL, CAND)))
+                              lambda: legend_rows(plan, PAL, CAND, job.numbering(plan)))
             return self.send_json([{**r, "srgb": hex_color(r["srgb"])} for r in rows])
         return self.error(404, "Nicht gefunden")
 
@@ -357,7 +369,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path != "/api/jobs":
             return self.error(404, "Nicht gefunden")
         try:
-            st = settings_from_query(parse_qs(url.query))
+            q = parse_qs(url.query)
+            st = settings_from_query(q)
         except ValueError as e:
             return self.error(400, str(e))
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -366,7 +379,7 @@ class Handler(BaseHTTPRequestHandler):
         except (UnidentifiedImageError, OSError):
             return self.error(400, "Die Datei ist kein lesbares Bild. Bitte JPG, PNG oder TIFF wählen.")
         name = Path(unquote(self.headers.get("X-Filename", "foto"))).stem or "foto"
-        job = Job(name, rgb, st)
+        job = Job(name, rgb, st, gift=q.get("geschenk", ["0"])[0] == "1")
         JOBS[job.id] = job
         for old in list(JOBS)[:-KEEP_JOBS]:
             JOBS.pop(old, None)

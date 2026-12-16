@@ -30,7 +30,9 @@ when the colors are chosen (`FOCUS_WEIGHT` in `pbn/pipeline.py`). It only listen
 localhost, and photos stay in memory until the app stops ("Beenden" in the page).
 Starting it again while it runs just opens the browser tab. On this laptop it is also in the
 GNOME app list as "Malen nach Zahlen" (`~/.local/share/applications/malen-nach-zahlen.desktop`,
-icon `gui/icon.svg`).
+icon `gui/icon.svg`). On the Mac mini, double-click `Malen nach Zahlen.app` in this folder
+(drag it into the Dock to keep it there); it starts `app.py` with `.venv` in the background and
+logs to `~/Library/Logs/malen_nach_zahlen.log`.
 
 Command-line output in `ausgabe/<photo name>/`:
 
@@ -73,6 +75,11 @@ needed 43 % fewer new pots, with the color error up to 0.7 higher. At most 99 po
 numbers stay 2-digit. Under "Töpfe" in the app: untick "verwenden" (the pot keeps its
 number but new templates no longer prefer it) or "löschen" (the number becomes free). Export
 with "Neue Farben nicht als Töpfe speichern" (`malen.py --ohne-toepfe`) leaves the list as it is.
+
+A picture to give away (its pots go with it): choose "Geschenk" instead of "Für mich" on the
+start sheet or under "Einstellungen" (`malen.py --geschenk`). It ignores the pot list: no pots
+are preferred, the colors are numbered 1, 2, … and all mixed new, nothing is saved as a pot,
+and the export ZIP ends in `_Geschenk`. Switching it for a loaded photo needs "Neu berechnen".
 
 ## Measuring the paints
 

@@ -150,6 +150,15 @@ class Pots:
             return True
 
 
+def fresh_numbering(plan):
+    """Numbering for a gift, whose pots are given away: painted colors 1, 2, … in order,
+    none in a pot, independent of the pot list. Same form as Pots.assign_plan."""
+    numbers = [None] * len(plan.colors)
+    for n, k in enumerate(plan.painted_colors, 1):
+        numbers[k] = n
+    return numbers, [False] * len(plan.colors)
+
+
 def room_error(numbers, in_pot):
     """Message when new colors would need pot numbers above MAX_POTS, else None."""
     over = sum(1 for n, have in zip(numbers, in_pot) if n is not None and not have and n > MAX_POTS)
